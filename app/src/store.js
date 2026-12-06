@@ -92,7 +92,7 @@ export const useOffice = create((set, get) => ({
 
   setMode: (mode) => {
     const L = get().layout;
-    set({ mode, agents: agentsFor(get().team, L, mode === 'live'), feed: [], services: {}, issues: {}, selected: null });
+    set({ mode, agents: agentsFor(get().team, L, mode === 'live'), feed: [], services: {}, issues: {}, selected: null, codexSeen: false });
   },
   setConn: (conn) => set({ conn }),
   setThemeMode: (themeMode) => set({ themeMode, timeOffsetH: 0 }),

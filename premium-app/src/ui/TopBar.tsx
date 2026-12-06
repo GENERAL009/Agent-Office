@@ -3,6 +3,13 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useOffice, type CameraPreset } from '../store/useOffice';
 import { SHOTS } from '../scene/shots';
 
+/** Which tools feed the live office: Claude Code, Codex, or both (agents carry `source` once Codex is seen). */
+const liveTools = (agents: Record<string, { source?: 'claude' | 'codex' }>) => {
+  const seen = new Set(Object.values(agents).map((a) => a.source));
+  if (!seen.has('codex')) return 'CLAUDE CODE';
+  return seen.has('claude') ? 'CLAUDE CODE + CODEX' : 'CODEX';
+};
+
 const PRESET_LABEL: Record<CameraPreset, string> = { overview: 'Overview', workspace: 'Workspace', meeting: 'Meeting room', manager: 'Manager office', lounge: 'Lounge', kitchen: 'Kitchen', security: 'Cyber Security' };
 
 /** Data source and simulation speed live in a small settings menu, out of the way. */
@@ -83,7 +90,7 @@ export function TopBar() {
         </div>
         {!s.adapter.isSimulated && (
           <span className="ml-1 rounded-md border border-emerald-400/40 bg-emerald-400/15 px-2 py-1 text-[11px] font-bold tracking-wide text-emerald-300">
-            LIVE · CLAUDE CODE {s.liveStatus === 'open' ? '● connected' : s.liveStatus === 'error' ? '○ not reachable' : '…'}
+            LIVE · {liveTools(s.agents)} {s.liveStatus === 'open' ? '● connected' : s.liveStatus === 'error' ? '○ not reachable' : '…'}
           </span>
         )}
       </div>

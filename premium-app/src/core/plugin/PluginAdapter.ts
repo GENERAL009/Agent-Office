@@ -26,6 +26,8 @@ interface HookEvent {
   agent?: string;
   ts?: number;
   async?: boolean;
+  /** 'codex' for events from the Codex CLI hook; Claude Code events have none. */
+  source?: string;
 }
 
 const SPAWN = new Set(['Task', 'Agent']);
@@ -129,8 +131,8 @@ export class PluginAdapter implements AgentDataAdapter {
   async ask(id: AgentId, _text: string, lang: Lang) {
     const a = this.ctx.getState().agents[id];
     const t = a.currentTaskId ? this.ctx.getState().tasks[a.currentTaskId] : null;
-    if (lang === 'uz') return t ? `Men ${a.name}. Hozir "${t.title}" ustida ishlayapman. Buyruqlar terminaldagi Claude Code’dan keladi.` : `Men ${a.name}. Hozir bo‘shman: vazifani terminaldagi Claude Code beradi.`;
-    return t ? `I'm ${a.name}. I'm working on "${t.title}" right now. My orders come from Claude Code in your terminal.` : `I'm ${a.name}. I'm free right now: Claude Code in your terminal hands out the work.`;
+    if (lang === 'uz') return t ? `Men ${a.name}. Hozir "${t.title}" ustida ishlayapman. Buyruqlar terminaldagi Claude Code yoki Codex’dan keladi.` : `Men ${a.name}. Hozir bo‘shman: vazifani terminaldagi Claude Code yoki Codex beradi.`;
+    return t ? `I'm ${a.name}. I'm working on "${t.title}" right now. My orders come from Claude Code or Codex in your terminal.` : `I'm ${a.name}. I'm free right now: Claude Code or Codex in your terminal hands out the work.`;
   }
 
   private team(team: TeamRole[]) {
@@ -181,15 +183,33 @@ export class PluginAdapter implements AgentDataAdapter {
     }
   }
 
+  // Which tool each seat last worked for. The CLAUDE / CODEX tag is sent only once Codex has been
+  // seen, so a Claude-only office looks exactly as before.
+  private sources = new Map<AgentId, 'claude' | 'codex'>();
+  private codexSeen = false;
+  private mark(id: AgentId, src: 'claude' | 'codex') {
+    const changed = this.sources.get(id) !== src;
+    this.sources.set(id, src);
+    if (this.codexSeen && changed) this.patch(id, { source: src });
+  }
+  private noteSource(ev: HookEvent) {
+    if (ev.source !== 'codex' || this.codexSeen) return;
+    this.codexSeen = true;
+    for (const [id, s] of this.sources) this.patch(id, { source: s });
+  }
+
   private handle(ev: HookEvent) {
     const { emit } = this.ctx;
     const tool = ev.tool ?? '';
+    const src = ev.source === 'codex' ? 'codex' : 'claude';
+    this.noteSource(ev);
     switch (ev.hook) {
       case 'Snapshot':
       case 'Team':
         if (Array.isArray(ev.team)) this.team(ev.team);
         return;
       case 'SessionStart':
+        this.mark('manager', src);
         this.patch('manager', { status: 'idle', place: 'desk' });
         this.log('manager', 'status', 'Session started');
         return;
@@ -201,6 +221,7 @@ export class PluginAdapter implements AgentDataAdapter {
         // a background sub-agent reporting back arrives as a prompt; it is not a new request
         if (/^\s*<(task-notification|agent-message)\b/.test(ev.prompt ?? '')) { this.log('manager', 'status', 'A sub-agent reported back'); return; }
         const title = short(ev.prompt, 90) || 'New request';
+        this.mark('manager', src);
         this.project = { id: uid('prj'), title, status: 'running', progress: 0, createdAt: now(), taskIds: [] };
         emit({ type: 'project.upsert', project: { ...this.project } });
         emit({ type: 'message', message: { id: uid('msg'), ts: now(), from: 'user', to: 'manager', text: title, channel: 'team' } });
@@ -212,6 +233,8 @@ export class PluginAdapter implements AgentDataAdapter {
         if (SPAWN.has(tool)) {
           const seat = seatFor(String(ev.input?.subagent_type ?? ''));
           this.fill(seat);
+          this.mark(seat, src);
+          this.mark('manager', src);
           const title = short(ev.input?.description ?? ev.input?.prompt, 70) || 'Sub-agent task';
           const task: Task & { toolUseId?: string; startedReal: number } = {
             id: uid('task'), projectId: this.project?.id ?? null, title, assignee: seat, status: 'running', progress: 10,
@@ -230,6 +253,7 @@ export class PluginAdapter implements AgentDataAdapter {
         }
         const who = seatFor(ev.agent_type);
         this.fill(who);
+        this.mark(who, src);
         const t = this.open.get(who);
         if (t) {
           t.progress = Math.min(92, t.progress + 9);

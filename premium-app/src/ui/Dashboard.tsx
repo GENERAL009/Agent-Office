@@ -17,7 +17,7 @@ function TaskInput() {
     <Section title="New task for the team">
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} disabled={!can}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } }}
-        placeholder={can ? 'e.g. Create a modern e-commerce website.' : 'Live mode: give tasks to Claude Code in your terminal'}
+        placeholder={can ? 'e.g. Create a modern e-commerce website.' : 'Live mode: give tasks to Claude Code or Codex in your terminal'}
         className="w-full resize-none rounded-lg border border-line bg-black/30 px-3 py-2 text-[13px] outline-none placeholder:text-muted/70 focus:border-accent/60" />
       <div className="mt-2 flex items-center gap-2">
         <Btn variant="primary" onClick={go} disabled={!text.trim() || busy || !can} title={busy ? 'A project is already running' : ''}>▶ Start</Btn>

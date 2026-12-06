@@ -81,7 +81,7 @@ function dress(seat: AgentId, roleId: string, label?: string) {
   p.name = name;
   p.role = role;
   p.color = KIND_COLOR[roleId] ?? p.color;
-  p.bio = `Claude Code sub-agent "${roleId}". Its tool calls show up here live.`;
+  p.bio = `Sub-agent "${roleId}" (Claude Code or Codex). Its tool calls show up here live.`;
   const used = new Set(Object.entries(SEAT_MODEL).filter(([s]) => s !== seat && seatRole.has(s as AgentId)).map(([, m]) => m));
   SEAT_MODEL[seat] = MODELS[g].find((m) => !used.has(m)) ?? MODELS[g][0];
 }
@@ -93,7 +93,7 @@ export function applyTeam(team: TeamRole[]): AgentId[] {
   roleSeat.clear();
   seatRole.clear();
   const [mName, mG] = person('manager');
-  Object.assign(PROFILES.manager, { name: mName, role: 'Manager', bio: 'The main Claude Code session: reads your prompt, plans and hands work to the team.' });
+  Object.assign(PROFILES.manager, { name: mName, role: 'Manager', bio: 'The main session (Claude Code or Codex): reads your prompt, plans and hands work to the team.' });
   SEAT_MODEL.manager = mG === 'f' ? 'SK_Chr_Boss_Female_01' : 'SK_Chr_Boss_Male_01';
   for (const r of team) {
     const id = r.id.toLowerCase();

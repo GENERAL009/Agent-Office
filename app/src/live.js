@@ -48,9 +48,12 @@ function describe(tool, input = {}) {
 // Plugin agentlari "agent-office:backend" ko'rinishida keladi — ofisda "backend"
 const norm = (n) => (n ? String(n).split(':').pop() : n);
 
-let running = []; // ishga tushgan sub-agentlar (agent_type kelmasa zaxira)
+let running = []; // ishga tushgan sub-agentlar (agent_type kelmasa zaxira): { id, agent, session, async }
+// Bir nechta sessiya (masalan Claude Code va Codex) bir ofisga yozadi: zaxira faqat o'sha sessiya ichida.
+const sameSession = (e) => (r) => !e.session_id || !r.session || r.session === e.session_id;
+const lastOf = (e, list = running) => list.filter(sameSession(e)).at(-1);
 // a background sub-agent always sends agent_type; the fallback is only for foreground ones
-const actorOf = (e) => { const fg = running.filter((r) => !r.async); return norm(e.agent_type) || (fg.length ? fg[fg.length - 1].agent : 'manager'); };
+const actorOf = (e) => norm(e.agent_type) || lastOf(e, running.filter((r) => !r.async))?.agent || 'manager';
 
 function startSub(agent, task) {
   const s = S();
@@ -76,6 +79,11 @@ export function handleEvent(e) {
   const hook = e.hook ?? e.hook_event_name;
   const tool = e.tool ?? e.tool_name;
   const input = e.input ?? e.tool_input ?? {};
+  // Which tool the event came from. The CLAUDE / CODEX tag appears only once Codex has been seen,
+  // so a Claude-only office looks exactly as before.
+  const src = e.source === 'codex' ? 'codex' : 'claude';
+  if (src === 'codex' && !useOffice.getState().codexSeen) useOffice.setState({ codexSeen: true });
+  const mark = (id) => { const a = id && S().agents[id]; if (a && a.source !== src) S().patch(id, { source: src }); };
 
   switch (hook) {
     case 'Team': {
@@ -105,8 +113,10 @@ export function handleEvent(e) {
       break;
     }
     case 'SessionStart': {
-      running = [];
+      // faqat shu sessiyaning sub-agentlari unutiladi; boshqa sessiya ishlayotgan bo'lishi mumkin
+      running = running.filter((r) => !sameSession(e)(r));
       s.goToDesk('manager', { state: 'idle' });
+      mark('manager');
       s.say('manager', tr('Session started'));
       s.log('manager', tr('Session started'));
       break;
@@ -122,27 +132,31 @@ export function handleEvent(e) {
       if (/^\s*<(task-notification|agent-message)\b/.test(e.prompt || '')) break;
       const p = short(e.prompt, 80) || tr('New request');
       s.goToDesk('manager', { state: 'thinking' });
+      mark('manager');
       s.patch('manager', { task: p });
       s.say('manager', p, 5000);
       s.log('manager', tr('Request: {p}', { p }));
       break;
     }
     case 'SubagentStart': {
-      if (e.agent_type) startSub(norm(e.agent_type), S().agents[norm(e.agent_type)]?.task || tr('Task'));
+      if (e.agent_type) { startSub(norm(e.agent_type), S().agents[norm(e.agent_type)]?.task || tr('Task')); mark(norm(e.agent_type)); }
       break;
     }
     case 'PreToolUse': {
       if (SPAWN_TOOLS.has(tool)) {
         const agent = norm(input.subagent_type) || 'general-purpose';
-        running.push({ id: e.tool_use_id, agent });
+        running.push({ id: e.tool_use_id, agent, session: e.session_id });
         const task = short(input.description || input.prompt, 50) || tr('Task');
         s.say(norm(e.agent_type) || 'manager', `${personName(agent)}, ${task}`, 4000);
         s.log(norm(e.agent_type) || 'manager', tr('→ handed to {agent}: {task}', { agent: personName(agent), task }));
         startSub(agent, task);
+        mark(agent);
+        mark(norm(e.agent_type) || 'manager');
         break;
       }
       const who = actorOf(e);
       s.ensureAgent(who);
+      mark(who);
       const what = describe(tool, input);
       const a = S().agents[who];
       if (a.state === 'idle' && !a.down) S().goToDesk(who, { state: 'working' });
@@ -159,7 +173,8 @@ export function handleEvent(e) {
           if (idx >= 0) running[idx].async = true;
           break;
         }
-        const r = idx >= 0 ? running.splice(idx, 1)[0] : running.pop();
+        const last = idx >= 0 ? null : lastOf(e);
+        const r = idx >= 0 ? running.splice(idx, 1)[0] : last ? running.splice(running.indexOf(last), 1)[0] : null;
         if (r) finishSub(r.agent);
         s.setState(norm(e.agent_type) || 'manager', 'thinking');
       } else if (e.stderr) {
@@ -183,9 +198,9 @@ export function handleEvent(e) {
       break;
     }
     case 'SubagentStop': {
-      const who = norm(e.agent_type) || running[running.length - 1]?.agent;
+      const who = norm(e.agent_type) || lastOf(e)?.agent;
       // a background sub-agent finishes here (a foreground one finishes at its PostToolUse)
-      const idx = running.findIndex((r) => r.async && r.agent === who);
+      const idx = running.findIndex((r) => r.async && r.agent === who && sameSession(e)(r));
       if (idx >= 0) { running.splice(idx, 1); finishSub(who); }
       else if (who) s.log(who, tr('Sub-agent stopped'));
       break;
